@@ -1,0 +1,6 @@
+{
+  "transmission_id": "tx-clippay-1",
+  "transmission_time": "2026-10-11T08:00:00Z",
+  "webhook_id": "WH-CLIPPAY-TEST",
+  "cert_url": "https://api.sandbox.paypal.com/v1/notifications/certs/CERT-clippay-test"
+}

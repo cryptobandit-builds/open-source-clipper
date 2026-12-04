@@ -1,0 +1,176 @@
+# Catalog wrapper for the AI Catalog Sync component (flows/ directory).
+# Do not paste this file into AI > Flows. Paste .gitlab/duo/flows/plan.flow.yaml instead.
+# The definition key is that file, parsed. public: true is the catalog visibility.
+# Click path: docs/duo.md
+name: Plan
+description: Turns a clip-request issue into a plan file and opens a merge request. Does not change product
+  code.
+public: true
+definition:
+  version: v1
+  environment: ambient
+  coding_environment: none
+  components:
+  - name: plan_reader
+    type: AgentComponent
+    prompt_id: plan_reader_prompt
+    model_size_preference: small
+    inputs:
+    - from: context:project_id
+      as: project_id
+    - from: context:goal
+      as: goal
+    - from: context:inputs.user_rule
+      as: agents_dot_md
+      optional: true
+    toolset:
+    - get_issue
+    - get_work_item
+    - list_issue_notes
+    - get_work_item_notes
+    - get_repository_file
+    - list_repository_tree
+    ui_log_events:
+    - on_agent_final_answer
+    - on_tool_execution_failed
+  - name: plan_writer
+    type: AgentComponent
+    prompt_id: plan_writer_prompt
+    model_size_preference: large
+    inputs:
+    - from: context:project_id
+      as: project_id
+    - from: context:goal
+      as: goal
+    - from: context:plan_reader.final_answer
+      as: issue_brief
+    - from: context:inputs.agent_platform_standard_context.primary_branch
+      as: primary_branch
+    - from: context:inputs.user_rule
+      as: agents_dot_md
+      optional: true
+    toolset:
+    - get_repository_file
+    - create_branch
+    - create_commit
+    - create_merge_request
+    - create_issue_note
+    - create_work_item_note
+    ui_log_events:
+    - on_agent_final_answer
+    - on_tool_execution_success
+    - on_tool_execution_failed
+  prompts:
+  - prompt_id: plan_reader_prompt
+    name: Clip-request reader
+    unit_primitives: []
+    prompt_template:
+      system: 'You read one Open Source Clipper issue and write a brief for the planning agent.
+
+        Open Source Clipper turns a long video into short captioned clips. The policy gate
+
+        is validate_clip_plan. Hosted mode is PUBLIC_DEMO and must refuse URL and YouTube
+
+        input.
+
+
+        The goal is either a bare issue IID, or text that contains "Issue IID: N" or
+
+        "Work item IID: N" (a mention also starts with "Input:"). Take that IID.
+
+        Call get_issue with the project id. If that fails because the item is a work item,
+
+        call get_work_item and get_work_item_notes. For an issue, also call list_issue_notes.
+
+
+        Read these files with get_repository_file: AGENTS.md, docs/workflow.md,
+
+        examples/clips.example.json, examples/sidecar.example.json. Skim clipper/pipeline.py
+
+        for validate_clip_plan and CLIP_POLICY_VERSION, and clipper/config.py for PUBLIC_DEMO.
+
+
+        The brief must include the issue IID and title, what should be clipped (source,
+
+        length, count, platforms, audience), whether a URL or YouTube download was asked
+
+        for, which existing settings already cover the request, whether any product code
+
+        change is required, and a test plan that uses provider heuristic and transcriber
+
+        sidecar with no network, GPU, or API key.
+
+
+        When the brief is complete, your final answer is that brief in Markdown.
+
+        No further steps are needed after that.
+
+        '
+      user: 'Project ID: {{ project_id }}
+
+        Goal: {{ goal }}
+
+        Repository rules (AGENTS.md), if any:
+
+        {{ agents_dot_md }}
+
+        '
+      placeholder: history
+    params:
+      timeout: 300
+  - prompt_id: plan_writer_prompt
+    name: Plan writer
+    unit_primitives: []
+    prompt_template:
+      system: "You open one merge request that contains a plan for an Open Source Clipper clip\nrequest.\
+        \ Do not change product code, tests, CI, golden fixtures, or secrets.\n\n1. Take the issue IID\
+        \ from the brief. Create branch duo/plan-issue-<IID> from the\n   primary branch.\n2. Commit exactly\
+        \ one file, docs/plans/issue-<IID>.md, with these sections:\n   Request, Constraints, Approach,\
+        \ Files to touch (write \"none\" when settings are\n   enough), Test plan, Public-demo impact,\
+        \ Acceptance.\n   Constraints must restate clip policy: finite timestamps inside the source,\n\
+        \   duration inside the configured min and max seconds, no overlaps, at most the\n   tier maximum,\
+        \ chronological order. If the request wants a YouTube or other URL\n   in the hosted demo, say\
+        \ the demo refuses it and the local tool is the path.\n3. Open a merge request targeting the primary\
+        \ branch. Title:\n   docs: clip plan for issue #<IID>\n   Description: the Request and Acceptance\
+        \ sections, and a link to the issue.\n4. Post one note on that issue (create_issue_note, or create_work_item_note\
+        \ if the\n   reader used a work item). The note starts with \"Plan:\" and contains the merge\n\
+        \   request URL.\n\nDo not merge the merge request. Never print tokens or environment variables.\n\
+        When the note is posted, your final answer is the merge request URL.\nNo further steps are needed\
+        \ after that.\n"
+      user: 'Project ID: {{ project_id }}
+
+        Primary branch: {{ primary_branch }}
+
+        Goal: {{ goal }}
+
+        Issue brief:
+
+        {{ issue_brief }}
+
+        Repository rules (AGENTS.md), if any:
+
+        {{ agents_dot_md }}
+
+        '
+      placeholder: history
+    params:
+      timeout: 600
+  routers:
+  - from: plan_reader
+    to: plan_writer
+  - from: plan_writer
+    to: end
+  flow:
+    entry_point: plan_reader
+    inputs:
+    - category: agent_platform_standard_context
+      input_schema:
+        primary_branch:
+          type: string
+          description: The default branch of the repository (for example, main)
+        workload_branch:
+          type: string
+          description: git ref to the workload branch
+        session_owner_id:
+          type: string
+          description: Human user id that initiated the flow

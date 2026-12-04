@@ -1,0 +1,226 @@
+# Open Source Clipper - GitLab CI/CD
+#
+# lint -> test -> build -> security -> deploy-staging (+smoke) -> deploy-production (manual, +smoke)
+#
+# Required CI/CD variables (Settings > CI/CD > Variables) - see README "Transcend setup":
+#   RAILWAY_TOKEN        Railway *project* token. Project tokens are scoped to ONE Railway
+#                        environment, so add it twice with GitLab environment scopes:
+#                        scope "staging" -> token for Railway env "staging",
+#                        scope "production" -> token for Railway env "production".
+#                        Masked + protected.
+#   RAILWAY_SERVICE      Railway service name (e.g. "clipper"). Not secret.
+#   STAGING_URL          https://<staging-domain> (used by the smoke test + environment link)
+#   PRODUCTION_URL       https://<production-domain>
+# API keys (GEMINI_API_KEY / ANTHROPIC_API_KEY) live in Railway service variables, NOT here:
+# CI never needs them because tests use the deterministic heuristic picker.
+
+stages:
+  - lint
+  - test
+  - build
+  - security
+  - deploy-staging
+  - deploy-production
+
+include:
+  - template: Jobs/SAST.gitlab-ci.yml
+  - template: Jobs/Secret-Detection.gitlab-ci.yml
+  - template: Jobs/Container-Scanning.gitlab-ci.yml
+
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS
+      when: never
+    - if: $CI_COMMIT_BRANCH
+    - if: $CI_COMMIT_TAG
+
+variables:
+  PIP_CACHE_DIR: "$CI_PROJECT_DIR/.cache/pip"
+  HF_HOME: "$CI_PROJECT_DIR/.cache/hf"
+  IMAGE: "$CI_REGISTRY_IMAGE:$CI_COMMIT_SHORT_SHA"
+  PYTHON_IMAGE: "python:3.12-slim-bookworm"
+
+.python:
+  image: $PYTHON_IMAGE
+  cache:
+    key:
+      files: [requirements.txt, pyproject.toml]
+    paths: [.cache/pip]
+  before_script:
+    - python --version
+
+.python-media:
+  extends: .python
+  before_script:
+    - apt-get update -qq && apt-get install -y -qq --no-install-recommends ffmpeg fonts-dejavu-core > /dev/null
+    - pip install -q -r requirements.txt "pytest>=8"
+
+# ── lint ──────────────────────────────────────────────────────────────────────
+lint:ruff:
+  extends: .python
+  stage: lint
+  script:
+    - pip install -q "ruff>=0.6"
+    - ruff check --output-format=gitlab --output-file=gl-code-quality-report.json . || (ruff check . && false)
+  artifacts:
+    when: always
+    reports:
+      codequality: gl-code-quality-report.json
+
+lint:configs:
+  extends: .python
+  stage: lint
+  script:
+    - pip install -q pyyaml
+    - python scripts/check_duo_configs.py
+
+# ── test ──────────────────────────────────────────────────────────────────────
+test:unit:
+  extends: .python-media
+  stage: test
+  script:
+    - pytest -q --junitxml=report.xml
+  artifacts:
+    when: always
+    reports:
+      junit: report.xml
+
+test:golden-clips:
+  extends: .python-media
+  stage: test
+  script:
+    - python scripts/golden_check.py --out-dir build/golden/clips --report build/golden/report.json
+  artifacts:
+    when: always
+    expose_as: "golden clip report"
+    paths:
+      - build/golden/report.json
+      - build/golden/report.md
+      - build/golden/clips/
+    expire_in: 2 weeks
+
+test:whisper-smoke:
+  extends: .python-media
+  stage: test
+  cache:
+    - key:
+        files: [requirements.txt, pyproject.toml]
+      paths: [.cache/pip]
+    - key: hf-whisper-tiny
+      paths: [.cache/hf]
+  script:
+    - pytest -q --run-whisper tests/test_golden.py -k whisper
+  allow_failure: true   # downloads the tiny model from Hugging Face; don't block on network hiccups
+
+# ── build ─────────────────────────────────────────────────────────────────────
+build:image:
+  stage: build
+  image: docker:27
+  services:
+    - docker:27-dind
+  variables:
+    DOCKER_TLS_CERTDIR: "/certs"
+  before_script:
+    - echo "$CI_REGISTRY_PASSWORD" | docker login -u "$CI_REGISTRY_USER" --password-stdin "$CI_REGISTRY"
+  script:
+    - docker pull "$CI_REGISTRY_IMAGE:latest" || true
+    - >
+      docker build --pull --cache-from "$CI_REGISTRY_IMAGE:latest"
+      --label org.opencontainers.image.source="$CI_PROJECT_URL"
+      --label org.opencontainers.image.revision="$CI_COMMIT_SHA"
+      -t "$IMAGE" .
+    # Container smoke test before pushing: the image must boot in demo mode and answer /healthz.
+    - docker run -d --name clipper-ci -p 8080:8080 "$IMAGE"
+    - |
+      for i in $(seq 1 30); do
+        if wget -qO- http://docker:8080/healthz | tee /dev/stderr | grep -q '"public_demo":true'; then ok=1; break; fi
+        sleep 2
+      done
+      docker logs clipper-ci | tail -20
+      [ "${ok:-0}" = 1 ] || { echo "container did not become healthy"; exit 1; }
+    - docker rm -f clipper-ci
+    - docker push "$IMAGE"
+    - |
+      if [ "$CI_COMMIT_BRANCH" = "$CI_DEFAULT_BRANCH" ]; then
+        docker tag "$IMAGE" "$CI_REGISTRY_IMAGE:latest" && docker push "$CI_REGISTRY_IMAGE:latest"
+      fi
+
+# ── security (GitLab templates; stages re-pointed from "test") ────────────────
+semgrep-sast:
+  stage: security
+
+secret_detection:
+  stage: security
+
+container_scanning:
+  stage: security
+  needs: ["build:image"]
+  variables:
+    CS_IMAGE: $IMAGE
+
+# ── deploy: staging (automatic on default branch) ─────────────────────────────
+.railway:
+  image:
+    name: ghcr.io/railwayapp/cli:latest
+    entrypoint: [""]
+  script:
+    - test -n "$RAILWAY_TOKEN" || (echo "RAILWAY_TOKEN is not set for environment $CI_ENVIRONMENT_NAME" && exit 1)
+    - test -n "$RAILWAY_SERVICE" || (echo "RAILWAY_SERVICE is not set" && exit 1)
+    # Project tokens are environment-scoped: do NOT pass --environment.
+    - railway up --service "$RAILWAY_SERVICE" --ci -m "GitLab $CI_PIPELINE_URL ($CI_COMMIT_SHORT_SHA)"
+
+.smoke:
+  image: $PYTHON_IMAGE
+  script:
+    - test -n "$TARGET_URL" || (echo "TARGET_URL is empty" && exit 1)
+    - python scripts/smoke_test.py "$TARGET_URL" --full --timeout 900
+
+deploy-staging:
+  extends: .railway
+  stage: deploy-staging
+  resource_group: staging
+  needs: ["test:unit", "test:golden-clips", "build:image"]
+  environment:
+    name: staging
+    url: $STAGING_URL
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+
+smoke-staging:
+  extends: .smoke
+  stage: deploy-staging
+  needs: ["deploy-staging"]
+  variables:
+    TARGET_URL: $STAGING_URL
+  environment:
+    name: staging
+    action: verify
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+
+# ── deploy: production (manual gate) ──────────────────────────────────────────
+deploy-production:
+  extends: .railway
+  stage: deploy-production
+  resource_group: production
+  needs: ["smoke-staging"]
+  environment:
+    name: production
+    url: $PRODUCTION_URL
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      when: manual
+  allow_failure: true
+
+smoke-production:
+  extends: .smoke
+  stage: deploy-production
+  needs: ["deploy-production"]
+  variables:
+    TARGET_URL: $PRODUCTION_URL
+  environment:
+    name: production
+    action: verify
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH

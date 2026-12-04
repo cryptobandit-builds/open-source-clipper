@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Simulated Alexa+ · Open Source Clipper</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <style>
+    .alexa-head { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; flex-wrap: wrap; }
+    .orb { width: 72px; height: 72px; border-radius: 50%; margin: 8px auto 0;
+      background: radial-gradient(circle at 35% 30%, #9eb6ff, var(--accent) 45%, #1b2a4a 80%);
+      box-shadow: 0 0 0 8px rgba(91,140,255,.15); }
+    .orb.listening { box-shadow: 0 0 0 8px rgba(126,224,181,.35); }
+    form.talk { display: flex; flex-direction: column; gap: 10px; margin-top: 14px; }
+    textarea { width: 100%; min-height: 76px; padding: 10px 12px; border-radius: 8px;
+      border: 1px solid var(--border); background: var(--bg); color: var(--text); font: inherit; resize: vertical; }
+    .row { display: flex; gap: 8px; flex-wrap: wrap; }
+    .row button { width: auto; margin-top: 0; }
+    .spoken { font-size: 1.15rem; line-height: 1.45; margin: 0; }
+    .call { border: 1px solid var(--border); border-radius: 10px; padding: 12px; margin-top: 12px; }
+    .call h3 { margin: 0 0 6px; font-size: .95rem; }
+    pre { margin: 8px 0 0; white-space: pre-wrap; word-break: break-word; font-size: .78rem;
+      background: var(--bg); padding: 10px; border-radius: 8px; }
+    .pill { font-size: .75rem; color: var(--muted); border: 1px solid var(--border); border-radius: 99px;
+      padding: 2px 8px; }
+    a.inline { color: var(--accent); }
+  </style>
+</head>
+<body>
+  <main class="wrap">
+    <header class="alexa-head">
+      <div>
+        <h1>Simulated Alexa+</h1>
+        <p class="sub">A text and speech stand-in for the Alexa+ track. It calls the same clip tools as the MCP server at <code>/mcp</code>.</p>
+      </div>
+      <a class="inline" href="/">Back to Clipper</a>
+    </header>
+
+    <section class="card">
+      <div class="orb" id="orb" aria-hidden="true"></div>
+      <p class="muted" id="demo-note"></p>
+      <form class="talk" id="form">
+        <label>Say or type a request
+          <textarea id="utterance" maxlength="1000" placeholder="Clip the best moments from this podcast"></textarea>
+        </label>
+        <label>Video or podcast link you own (optional)
+          <input type="url" id="url" placeholder="https://www.youtube.com/watch?v=… or a direct .mp4 / .mp3 link">
+        </label>
+        <label class="check"><input type="checkbox" id="speak" checked> Speak the reply</label>
+        <div class="row">
+          <button class="primary" id="send" type="submit">Ask</button>
+          <button class="secondary" id="mic" type="button">Speak</button>
+          <button class="secondary" id="sample" type="button">Clip the sample</button>
+        </div>
+        <p class="muted" id="mic-note" hidden>This browser has no speech recognition. Typing still works.</p>
+      </form>
+    </section>
+
+    <section class="card" id="reply-card" hidden>
+      <div class="status-head">
+        <h2>Reply</h2>
+        <span class="pill" id="brain"></span>
+      </div>
+      <p class="spoken" id="spoken"></p>
+      <div id="calls"></div>
+    </section>
+
+    <footer>Simulated Alexa+ for the Amazon Developer Hackathon. Not Alexa. Clip only media you have the rights to use.</footer>
+  </main>
+  <script>
+    const form = document.getElementById("form");
+    const utterance = document.getElementById("utterance");
+    const urlInput = document.getElementById("url");
+    const spoken = document.getElementById("spoken");
+    const calls = document.getElementById("calls");
+    const replyCard = document.getElementById("reply-card");
+    const brain = document.getElementById("brain");
+    const send = document.getElementById("send");
+    const mic = document.getElementById("mic");
+    const orb = document.getElementById("orb");
+    const speakBox = document.getElementById("speak");
+    const Rec = window.SpeechRecognition || window.webkitSpeechRecognition;
+
+    fetch("/api/config").then((r) => r.json()).then((cfg) => {
+      const note = document.getElementById("demo-note");
+      if (cfg.public_demo) {
+        note.textContent = "Public demo: I won't download a link. Upload a file you own on the Clipper page, or ask me to clip the sample talk.";
+        urlInput.disabled = true;
+        urlInput.placeholder = "Links are off in the public demo";
+      } else {
+        note.textContent = "This server can clip a YouTube link or a direct media file you own. The MCP endpoint is /mcp.";
+      }
+    }).catch(() => {});
+
+    if (!Rec) {
+      document.getElementById("mic-note").hidden = false;
+      mic.hidden = true;
+    } else {
+      const rec = new Rec();
+      rec.lang = "en-US";
+      rec.onresult = (event) => {
+        utterance.value = event.results[0][0].transcript;
+        orb.classList.remove("listening");
+      };
+      rec.onend = () => orb.classList.remove("listening");
+      rec.onerror = () => orb.classList.remove("listening");
+      mic.addEventListener("click", () => {
+        orb.classList.add("listening");
+        try { rec.start(); } catch (err) { orb.classList.remove("listening"); }
+      });
+    }
+
+    document.getElementById("sample").addEventListener("click", () => {
+      utterance.value = "Clip the sample talk";
+      urlInput.value = "";
+      form.requestSubmit();
+    });
+
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const text = utterance.value.trim();
+      const url = urlInput.value.trim();
+      if (!text && !url) {
+        show({ spoken: "Tell me what to clip.", provider: "rules", model: "", tool_calls: [] });
+        return;
+      }
+      send.disabled = true;
+      try {
+        const response = await fetch("/api/alexa", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ utterance: text, url }),
+        });
+        const body = await response.json();
+        if (!response.ok) throw new Error(body.error || "Request failed");
+        show(body);
+      } catch (err) {
+        show({ spoken: err.message || "Something went wrong.", provider: "rules", model: "", tool_calls: [] });
+      } finally {
+        send.disabled = false;
+      }
+    });
+
+    function show(body) {
+      replyCard.hidden = false;
+      spoken.textContent = body.spoken || "";
+      const model = body.model ? " · " + body.model : "";
+      brain.textContent = (body.provider || "rules") + model;
+      calls.replaceChildren();
+      (body.tool_calls || []).forEach((call) => {
+        const block = document.createElement("article");
+        block.className = "call";
+        const title = document.createElement("h3");
+        title.textContent = "MCP tool · " + call.name;
+        const pre = document.createElement("pre");
+        pre.textContent = JSON.stringify({ arguments: call.arguments, result: call.data }, null, 2);
+        block.append(title, pre);
+        const links = (call.data && (call.data.links || (call.data.clips || []).filter((c) => c.share_url))) || [];
+        links.forEach((item) => {
+          if (!item.url && !item.share_url) return;
+          const href = item.url || item.share_url;
+          const a = document.createElement("a");
+          a.href = href;
+          a.textContent = item.title || href;
+          a.className = "inline";
+          block.append(document.createElement("br"), a);
+        });
+        calls.append(block);
+      });
+      if (speakBox.checked && body.spoken && window.speechSynthesis) {
+        window.speechSynthesis.cancel();
+        window.speechSynthesis.speak(new SpeechSynthesisUtterance(body.spoken));
+      }
+    }
+  </script>
+</body>
+</html>

@@ -1,0 +1,33 @@
+{
+  "source": "tests/fixtures/sample_talk.mp4",
+  "profile": {
+    "ai_provider": "heuristic",
+    "transcriber": "sidecar",
+    "min_clip_seconds": 10.0,
+    "max_clip_seconds": 20.0,
+    "max_clips": 0,
+    "video_width": 640,
+    "video_height": 360,
+    "burn_captions": true,
+    "public_demo": false
+  },
+  "clip_policy_version": "2026-08-30",
+  "tolerance_seconds": 0.05,
+  "clips": [
+    {
+      "title": "Why do most long videos never",
+      "start": 0.5,
+      "end": 16.4
+    },
+    {
+      "title": "Here's the secret a good clip",
+      "start": 27.9,
+      "end": 46.3
+    },
+    {
+      "title": "How do we know a change",
+      "start": 61.0,
+      "end": 77.8
+    }
+  ]
+}

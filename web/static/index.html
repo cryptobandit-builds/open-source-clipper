@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Open Source Clipper</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/ag-grid-community@32.3.3/styles/ag-grid.css">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/ag-grid-community@32.3.3/styles/ag-theme-quartz.css">
+</head>
+<body>
+  <main class="wrap">
+    <header>
+      <h1>✂️ Open Source Clipper</h1>
+      <p class="sub">Drop in a long video. Get short, captioned clips back. Everything runs on your computer.</p>
+    </header>
+
+    <section class="card" id="input-card">
+      <div id="dropzone" class="dropzone" tabindex="0" role="button" aria-label="Choose or drop a video file">
+        <input type="file" id="file" accept="video/*,.mp4,.mov,.mkv,.webm,.m4v,.avi" hidden>
+        <div class="dz-icon">🎬</div>
+        <div class="dz-main" id="dz-text">Drag &amp; drop a video here</div>
+        <div class="dz-hint">or <span class="link">click to choose a file</span> (MP4, MOV, MKV, WEBM)</div>
+      </div>
+
+      <div id="url-block">
+        <div class="or"><span>or paste a YouTube link</span></div>
+        <input type="url" id="url" placeholder="https://www.youtube.com/watch?v=…" autocomplete="off">
+      </div>
+      <p class="muted" id="demo-note" hidden></p>
+
+      <details class="options">
+        <summary>Clip options</summary>
+        <div class="grid">
+          <label>Clip length (seconds)
+            <span class="pair">
+              <input type="number" id="min_seconds" min="5" max="600" step="1"> –
+              <input type="number" id="max_seconds" min="5" max="600" step="1">
+            </span>
+          </label>
+          <label>Max number of clips
+            <input type="number" id="max_clips" min="0" max="50" step="1" title="0 = automatic, based on video length">
+            <small>0 = automatic (based on video length)</small>
+          </label>
+          <label>Transcription accuracy
+            <select id="whisper_model"></select>
+            <small>Bigger = more accurate but slower</small>
+          </label>
+          <label>AI that picks the clips
+            <select id="provider">
+              <option value="ollama">Ollama (free, runs locally)</option>
+              <option value="glm">GLM 5.3 Flash (OpenAI-compatible, needs API key)</option>
+              <option value="claude">Claude (needs API key)</option>
+              <option value="gemini">Gemini (needs API key)</option>
+              <option value="nebius">NVIDIA Nemotron on Nebius (needs API key)</option>
+              <option value="openai">OpenAI-compatible endpoint (needs API key)</option>
+              <option value="heuristic">Heuristic (no AI, deterministic)</option>
+            </select>
+          </label>
+          <label>How the AI decides
+            <select id="picker">
+              <option value="single">One pass</option>
+              <option value="agentic">Propose, then critique &amp; re-rank (two models)</option>
+            </select>
+            <small>Two-model mode: a fast model proposes, a larger model reviews</small>
+          </label>
+          <label class="check"><input type="checkbox" id="captions"> Burn captions into the video</label>
+          <label class="check" id="tavily-row"><input type="checkbox" id="tavily"> Fact-check titles with web search (Tavily)</label>
+        </div>
+      </details>
+
+      <details class="options" id="audience-block">
+        <summary>Audience fit (Qloo)</summary>
+        <p class="muted" id="audience-note">Rank clips by how much a chosen audience cares about the people, films,
+          brands and places they mention, using Qloo taste data.</p>
+        <label class="check"><input type="checkbox" id="audience_fit"> Pick clips for a specific audience</label>
+        <div class="grid">
+          <label>Age
+            <select id="audience_age"><option value="">Any age</option></select>
+          </label>
+          <label>Gender
+            <select id="audience_gender">
+              <option value="">Any</option><option value="female">Women</option><option value="male">Men</option>
+            </select>
+          </label>
+          <label>Location
+            <input type="text" id="audience_location" maxlength="80" placeholder="e.g. Los Angeles">
+          </label>
+          <label>Qloo audience IDs (optional)
+            <input type="text" id="audience_ids" placeholder="urn:audience:…">
+            <small>Comma-separated</small>
+          </label>
+        </div>
+      </details>
+
+      <div id="clippay-box" class="clippay" hidden>
+        <strong>ClipPay</strong>
+        <p class="muted" id="clippay-blurb"></p>
+        <label id="duration-row" hidden>Video length in seconds (needed to price a link)
+          <input type="number" id="duration_seconds" min="1" step="1">
+        </label>
+        <p id="clippay-quote" class="quote" hidden></p>
+        <label class="pay-opt-in">
+          <input type="checkbox" id="pay"> Pay with PayPal (sandbox)
+        </label>
+        <small>Off by default. Leave it off to clip for free. Turn it on to pay before clean clips are released.</small>
+      </div>
+
+      <label class="payee-row">Clipper / creator email
+        <input type="email" id="payee" placeholder="creator@sandbox.example" autocomplete="off">
+        <small>Sandbox payouts go only to emails on the server allowlist.</small>
+      </label>
+
+      <button id="start" class="primary" disabled>Make clips</button>
+      <p class="error" id="form-error" hidden></p>
+    </section>
+
+    <section class="card" id="status-card" hidden>
+      <div class="status-head">
+        <strong id="stage-label">Starting…</strong>
+        <span id="percent">0%</span>
+      </div>
+      <div class="bar"><div id="bar-fill"></div></div>
+      <p class="muted" id="source-label"></p>
+      <p class="warn" id="payment-note" hidden></p>
+      <details class="logs">
+        <summary>Show details</summary>
+        <pre id="log"></pre>
+      </details>
+      <p class="error" id="job-error" hidden></p>
+      <p id="pay-row" hidden><a id="pay-link" class="pay" target="_blank" rel="noopener noreferrer">Pay with PayPal sandbox</a></p>
+      <button id="preview" class="secondary" type="button" hidden>Render watermarked preview</button>
+    </section>
+
+    <section id="results" hidden>
+      <h2>Your clips</h2>
+      <div id="clips" class="clips"></div>
+      <button id="again" class="secondary">Clip another video</button>
+    </section>
+
+    <section class="card" id="dashboard-card">
+      <h2>Jobs &amp; payments</h2>
+      <p class="muted">AG Grid Community lists every job on this server: status, amount, PayPal order id,
+        and the clipper who should be paid. With ClipPay off, amount stays empty and clips are free.</p>
+      <div class="dash-tools">
+        <button id="view-jobs" class="secondary" type="button">Jobs</button>
+        <button id="view-earnings" class="secondary" type="button">Earnings</button>
+        <button id="pay-clippers" class="pay-action" type="button" disabled>Pay clippers</button>
+      </div>
+      <p class="muted" id="payout-note"></p>
+      <p class="error" id="payout-error" hidden></p>
+      <div id="jobs-grid" class="ag-theme-quartz" style="height: 320px; width: 100%"></div>
+    </section>
+
+    <footer>Open Source Clipper <span id="version"></span> · MIT licensed · <a href="/alexa">Simulated Alexa+</a></footer>
+  </main>
+  <script src="https://cdn.jsdelivr.net/npm/ag-grid-community@32.3.3/dist/ag-grid-community.min.js"></script>
+  <script src="/static/app.js"></script>
+</body>
+</html>

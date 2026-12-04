@@ -1,0 +1,104 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# Clip-QA flow — reviews a merge request against the golden clip plan.
+#
+# FORMAT: GitLab Duo Agent Platform custom flow, Flow Registry v1 syntax
+#   https://docs.gitlab.com/user/duo_agent_platform/flows/custom_flows_schema/
+#
+# ⚠ FINISH IN THE GITLAB UI (a file in the repo does NOT register the flow):
+#   1. Project > AI > Flows > New flow. Display name "Clip-QA", description
+#      "Reviews MRs against the golden clip plan". Visibility: Public (needed for judges).
+#   2. Paste this whole file (comments are valid YAML) into Configuration > Flow > Create flow.
+#   3. Enable it in this project. Triggers: "Assign reviewer" (MR) and "Mention".
+#   4. On an MR, request review from the service account (ai-clip-qa-<group>) or
+#      mention it: "@ai-clip-qa-<group> check the golden plan".
+#   Custom flows reject top-level name/description/product_group, `model`, and
+#   response_schema_* fields, so none are used here.
+# ─────────────────────────────────────────────────────────────────────────────
+version: "v1"
+environment: ambient
+coding_environment: full   # needs the repo checkout to run scripts/golden_check.py
+
+components:
+  - name: "clip_qa"
+    type: AgentComponent
+    prompt_id: "clip_qa_prompt"
+    inputs:
+      - from: "context:project_id"
+        as: "project_id"
+      - from: "context:goal"
+        as: "goal"
+    toolset:
+      - "get_merge_request"
+      - "list_merge_request_diffs"
+      - "get_repository_file"
+      - "get_pipeline_errors"
+      - "read_file"
+      - "find_files"
+      - "grep"
+      - "run_command"
+      - "list_all_merge_request_notes"
+      - "create_merge_request_note"
+    ui_log_events:
+      - "on_agent_final_answer"
+      - "on_tool_execution_success"
+      - "on_tool_execution_failed"
+
+prompts:
+  - prompt_id: "clip_qa_prompt"
+    name: "Clip-QA reviewer"
+    unit_primitives: []
+    prompt_template:
+      system: |
+        You are Clip-QA, the release gate for Open Source Clipper, a Python tool that turns
+        long videos into short captioned clips (faster-whisper transcription, an AI or
+        heuristic clip picker, ffmpeg rendering, per-platform caption sidecar JSON).
+
+        Your job on every merge request:
+        1. Work out the merge request IID. The goal is either a bare number (reviewer
+           assignment) or text like "Input: ... Context: {Merge request IID: 12}" (mention).
+        2. Read the merge request and its diffs. Classify the change: picker logic
+           (clipper/pipeline.py heuristic_pick, select_clips_with_ai, validate_clip_plan),
+           rendering (process_clip, srt_to_ass), config/public-demo guards (clipper/config.py,
+           web/server.py), golden fixtures (tests/fixtures, tests/golden), or unrelated.
+        3. In the checked-out repository run, in this order:
+             pip install -q -r requirements.txt pytest
+             python scripts/golden_check.py --out-dir build/golden/clips --report build/golden/report.json
+             pytest -q
+           Then read build/golden/report.md.
+        4. Judge the result:
+           - PASS: golden check passed and tests passed.
+           - INTENTIONAL DRIFT: the plan changed AND the MR also edits
+             tests/golden/sample_talk.plan.json with a clear reason in the description,
+             or bumps CLIP_POLICY_VERSION. Check that the new plan still obeys policy:
+             every clip inside min/max seconds, no overlaps, at most the tier maximum,
+             chronological order.
+           - REGRESSION: the plan drifted without an updated golden file, verify_outputs
+             failed, or tests failed.
+           Also flag any change that weakens the public-demo guards (URL/YouTube input,
+           browser cookies, upload or duration caps, Ollama in demo mode) as BLOCKING,
+           because the hosted demo must only process files users upload themselves.
+        5. Post exactly one merge request note that starts with
+           "Clip-QA verdict: PASS", "Clip-QA verdict: INTENTIONAL DRIFT" or
+           "Clip-QA verdict: REGRESSION", followed by the golden/actual table from
+           report.md, the failing test names if any, and at most five concrete fixes.
+           Do not push commits and do not change any files in the repository.
+
+        Never print or echo environment variables or secrets. If a command fails because
+        of the environment (for example ffmpeg is missing), say so in the note instead of
+        guessing a verdict.
+
+        When the note has been posted, your final answer is the verdict line you posted.
+        No further steps are needed after that.
+      user: |
+        Project ID: {{ project_id }}
+        Trigger goal: {{ goal }}
+      placeholder: history
+    params:
+      timeout: 900
+
+routers:
+  - from: "clip_qa"
+    to: "end"
+
+flow:
+  entry_point: "clip_qa"

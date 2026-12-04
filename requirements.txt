@@ -1,0 +1,9 @@
+faster-whisper>=1.0
+# PyAV 19 removed the `metadata_errors` kwarg that faster-whisper 1.2.x passes to av.open().
+av>=11,<19
+yt-dlp>=2024.8.6
+flask>=3.0
+# MCP server (Streamable HTTP) mounted at /mcp. uvicorn comes with the SDK.
+mcp>=2.3,<3
+# Optional: only needed when CLIPPER_AI_PROVIDER=claude
+# anthropic>=0.40

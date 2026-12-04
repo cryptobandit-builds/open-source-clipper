@@ -1,0 +1,1 @@
+{"id":"WH-1","event_type":"PAYMENT.CAPTURE.COMPLETED","resource_type":"capture","resource":{"id":"CAP-1","status":"COMPLETED","custom_id":"job-fixed","invoice_id":"job-fixed","amount":{"currency_code":"USD","value":"3.50"},"supplementary_data":{"related_ids":{"order_id":"ORDER-1"}}}}

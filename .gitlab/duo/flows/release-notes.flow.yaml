@@ -1,0 +1,133 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# Release-notes flow — drafts release notes since the last tag and opens an MR
+# that updates CHANGELOG.md.
+#
+# FORMAT: GitLab Duo Agent Platform custom flow, Flow Registry v1 syntax
+#   https://docs.gitlab.com/user/duo_agent_platform/flows/custom_flows_schema/
+#
+# ⚠ FINISH IN THE GITLAB UI:
+#   1. Project > AI > Flows > New flow. Display name "Release-notes". Paste the YAML below.
+#   2. Enable in this project with trigger "Mention" (issue). Optional: a "Pipeline events"
+#      trigger for tag pipelines (newer GitLab; the goal is then the pipeline webhook payload).
+#   3. Usage: open an issue "Release v0.2.0" and comment "@ai-release-notes-<group> v0.2.0".
+# ─────────────────────────────────────────────────────────────────────────────
+version: "v1"
+environment: ambient
+coding_environment: none   # API-only: reads tags/MRs/commits, writes via create_commit
+
+components:
+  - name: "change_collector"
+    type: AgentComponent
+    prompt_id: "collector_prompt"
+    model_size_preference: "small"
+    inputs:
+      - from: "context:project_id"
+        as: "project_id"
+      - from: "context:goal"
+        as: "goal"
+    toolset:
+      - "gitlab_api_get"
+      - "list_commits"
+      - "gitlab_merge_request_search"
+      - "get_merge_request"
+      - "get_repository_file"
+    ui_log_events:
+      - "on_agent_final_answer"
+      - "on_tool_execution_failed"
+
+  - name: "notes_writer"
+    type: AgentComponent
+    prompt_id: "writer_prompt"
+    inputs:
+      - from: "context:project_id"
+        as: "project_id"
+      - from: "context:goal"
+        as: "goal"
+      - from: "context:change_collector.final_answer"
+        as: "changes"
+      - from: "context:inputs.agent_platform_standard_context.primary_branch"
+        as: "primary_branch"
+    toolset:
+      - "get_repository_file"
+      - "create_branch"
+      - "create_commit"
+      - "create_merge_request"
+      - "create_issue_note"
+    ui_log_events:
+      - "on_agent_final_answer"
+      - "on_tool_execution_success"
+      - "on_tool_execution_failed"
+
+prompts:
+  - prompt_id: "collector_prompt"
+    name: "Change collector"
+    unit_primitives: []
+    prompt_template:
+      system: |
+        You collect the changes for an Open Source Clipper release.
+        1. Read the requested version from the goal (for example "v0.2.0"); if none is given,
+           propose the next semantic version.
+        2. Find the most recent tag with the GitLab API (GET /projects/:id/repository/tags).
+        3. List merged merge requests and commits on the default branch since that tag
+           (all history if there is no tag).
+        4. Group them: Features, Fixes, CI/CD and deployment, Tests, Docs, Other.
+           Mark anything touching clip policy (validate_clip_plan, CLIP_POLICY_VERSION,
+           tests/golden) or public-demo guards as "Behaviour change".
+        When done, your final answer is the version plus the grouped list with MR references
+        (!IID) and short SHAs. No further steps are needed after that.
+      user: |
+        Project ID: {{ project_id }}
+        Goal: {{ goal }}
+      placeholder: history
+    params:
+      timeout: 300
+
+  - prompt_id: "writer_prompt"
+    name: "Release notes writer"
+    unit_primitives: []
+    prompt_template:
+      system: |
+        You write user-facing release notes for Open Source Clipper from a grouped change list.
+        Style: short, plain English, newest first, one line per change ending with the MR
+        reference. Lead with a two-sentence summary. Include an "Upgrade notes" section only
+        if there are behaviour changes. Never invent changes that are not in the list.
+        Then:
+        1. Read CHANGELOG.md from the primary branch (it may not exist yet).
+        2. Create branch "release-notes/<version>" from the primary branch.
+        3. Commit CHANGELOG.md with the new section inserted at the top (create the file with
+           a "# Changelog" heading if missing).
+        4. Open a merge request titled "docs: release notes for <version>" targeting the
+           primary branch, with the notes as its description.
+        5. If the goal came from an issue, post the merge request link as a note on that issue.
+        When the merge request is open, your final answer is its URL. No further steps are
+        needed after that.
+      user: |
+        Project ID: {{ project_id }}
+        Primary branch: {{ primary_branch }}
+        Goal: {{ goal }}
+        Changes:
+        {{ changes }}
+      placeholder: history
+    params:
+      timeout: 300
+
+routers:
+  - from: "change_collector"
+    to: "notes_writer"
+  - from: "notes_writer"
+    to: "end"
+
+flow:
+  entry_point: "change_collector"
+  inputs:
+    - category: agent_platform_standard_context
+      input_schema:
+        primary_branch:
+          type: string
+          description: The default/primary branch of the repository (for example, 'main')
+        workload_branch:
+          type: string
+          description: git ref to workload branch
+        session_owner_id:
+          type: string
+          description: Human user's ID that initiated the flow

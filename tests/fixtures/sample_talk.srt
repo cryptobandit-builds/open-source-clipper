@@ -1,0 +1,71 @@
+1
+00:00:00,500 --> 00:00:04,274
+Why do most long videos never get watched to the end?
+
+2
+00:00:04,724 --> 00:00:08,291
+Because the best moments are buried somewhere in the middle.
+
+3
+00:00:08,741 --> 00:00:12,068
+Open Source Clipper finds those moments for you.
+
+4
+00:00:12,518 --> 00:00:16,440
+First, it transcribes the speech on your own computer.
+
+5
+00:00:16,890 --> 00:00:21,936
+Then it reads the transcript and picks the strongest standalone ideas.
+
+6
+00:00:22,386 --> 00:00:27,480
+Every clip must be between thirty and sixty seconds in a real project.
+
+7
+00:00:27,930 --> 00:00:31,592
+Here's the secret: a good clip starts with a hook.
+
+8
+00:00:32,042 --> 00:00:36,092
+A question, a bold claim, or a surprising number.
+
+9
+00:00:36,542 --> 00:00:40,733
+It also needs a clean ending, not a sentence cut in half.
+
+10
+00:00:41,183 --> 00:00:46,320
+Finally, ffmpeg cuts the video and burns in readable captions.
+
+11
+00:00:46,770 --> 00:00:49,971
+What happens if the AI makes a bad choice?
+
+12
+00:00:50,421 --> 00:00:55,941
+A policy gate rejects overlapping or out of range clips before anything renders.
+
+13
+00:00:56,391 --> 00:01:00,559
+That means no wasted render time and no broken uploads.
+
+14
+00:01:01,009 --> 00:01:04,164
+How do we know a change did not break the picker?
+
+15
+00:01:04,614 --> 00:01:09,233
+We run this exact video through the pipeline in continuous integration.
+
+16
+00:01:09,683 --> 00:01:14,580
+The result is compared with a golden clip plan, every single time.
+
+17
+00:01:15,030 --> 00:01:17,813
+Stop guessing whether your clips are good.
+
+18
+00:01:18,263 --> 00:01:21,863
+Test them like code. Thanks for watching.

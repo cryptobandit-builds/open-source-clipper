@@ -1,0 +1,23 @@
+{
+  "clips": [
+    {
+      "title": "The one idea that changes everything",
+      "start": 62.4,
+      "end": 104.9,
+      "hook": "Here's what nobody tells you about getting started...",
+      "reason": "Strong hook, self-contained explanation, clean ending.",
+      "caption": {
+        "title": "The One Idea That Changes Everything",
+        "description": "A 40-second breakdown of the idea most beginners miss, and why it matters.",
+        "hashtags": ["#learning", "#tips", "#shorts"]
+      }
+    },
+    {
+      "title": "Why the first try usually fails",
+      "start": 311.0,
+      "end": 352.5,
+      "hook": "Most people quit right here.",
+      "reason": "Relatable, surprising, ends on a clear takeaway."
+    }
+  ]
+}

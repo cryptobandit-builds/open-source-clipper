@@ -1,0 +1,28 @@
+# Execution environment for Duo Agent Platform flows that run in CI/CD
+# (Clip-QA and Test-Writer run scripts/golden_check.py and pytest).
+# Docs: https://docs.gitlab.com/user/duo_agent_platform/flows/execution/agent-config-yaml/
+# NOTE: GitLab reads this file ONLY from the default branch. It takes effect after the
+# `transcend` work is merged to main.
+image: python:3.12-slim-bookworm
+
+setup_script:
+  - apt-get update -qq && apt-get install -y -qq --no-install-recommends ffmpeg fonts-dejavu-core git > /dev/null
+  - pip install -q --upgrade pip
+  - pip install -q -r requirements.txt "pytest>=8" "ruff>=0.6"
+
+cache:
+  key:
+    files:
+      - requirements.txt
+      - pyproject.toml
+    prefix: clipper-py
+  paths:
+    - .cache/pip
+
+network_policy:
+  include_recommended_allowed: true
+  allowed_domains:
+    - pypi.org
+    - files.pythonhosted.org
+    - deb.debian.org
+    - security.debian.org

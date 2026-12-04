@@ -1,0 +1,48 @@
+# Custom review instructions for GitLab Duo Code Review Flow (@GitLabDuo as reviewer).
+# Docs: https://docs.gitlab.com/user/duo_agent_platform/customize/review_instructions/
+instructions:
+  - name: Clip policy and golden plan
+    fileFilters:
+      - "clipper/**/*.py"
+      - "tests/golden/**/*"
+      - "tests/fixtures/**/*"
+    instructions: |
+      1. Any change to validate_clip_plan, clip_target_for_duration, heuristic_pick or the
+         min/max clip seconds must keep the hard gates: finite timestamps, inside the source,
+         inside min/max length, no overlaps, at most the tier maximum, chronological order.
+      2. If the clip plan for the sample video changes, tests/golden/sample_talk.plan.json must
+         be regenerated in the same MR with `python scripts/golden_check.py --update` and the MR
+         description must explain why. Flag silent golden drift.
+      3. Changing hook scoring or segment parsing is a behaviour change: ask for a
+         CLIP_POLICY_VERSION bump when sidecar provenance semantics change.
+
+  - name: Public demo safety
+    fileFilters:
+      - "clipper/config.py"
+      - "web/**/*"
+      - "Dockerfile"
+      - "railway.json"
+    instructions: |
+      1. With PUBLIC_DEMO=1 the server must refuse URL/YouTube input, never use browser
+         cookies, cap upload size and video duration, and never default to Ollama.
+         Flag any change that weakens these as blocking.
+      2. API keys (GEMINI_API_KEY, ANTHROPIC_API_KEY) must only come from environment
+         variables; never log them or return them from /api/config or /healthz.
+      3. Default local behaviour (PUBLIC_DEMO unset) must stay unchanged.
+
+  - name: Python quality
+    fileFilters:
+      - "**/*.py"
+    instructions: |
+      1. New logic needs pytest coverage that runs without network, GPU or API keys.
+      2. Subprocess calls must pass argument lists (no shell=True) and handle
+         FileNotFoundError / CalledProcessError with a ClipperError message.
+
+  - name: CI/CD
+    fileFilters:
+      - ".gitlab-ci.yml"
+      - ".gitlab/duo/**/*"
+    instructions: |
+      1. Secrets (RAILWAY_TOKEN) must be masked, protected, environment-scoped CI variables;
+         never echo them in scripts.
+      2. Production deploys stay manual and must be preceded by a passing staging smoke test.

@@ -1,0 +1,25 @@
+{
+  "source": "clipper",
+  "captions": {
+    "youtube": {"title": "The One Idea That Changes Everything", "description": "A 40-second breakdown...\n\n#learning #tips #shorts"},
+    "tiktok": {"caption": "A 40-second breakdown... #learning #tips #shorts"},
+    "instagram": {"caption": "A 40-second breakdown...\n\n#learning #tips #shorts"},
+    "threads": {"caption": "A 40-second breakdown...", "topic": "Video"},
+    "x": {"caption": "A 40-second breakdown..."},
+    "pinterest": {"title": "The One Idea That Changes Everything", "description": "A 40-second breakdown...", "board": "Clips"},
+    "reddit": {"title": "The One Idea That Changes Everything", "subreddit": "videos"}
+  },
+  "platforms": ["all"],
+  "do_not_post_before": null,
+  "provenance": {
+    "source_type": "file",
+    "source_url": "file:my-talk.mp4",
+    "source_video_id": null,
+    "source_title": "my-talk",
+    "source_duration_seconds": 1834.2,
+    "clip_start_seconds": 62.4,
+    "clip_end_seconds": 104.9,
+    "clip_duration_seconds": 42.5,
+    "clip_policy_version": "2026-08-30"
+  }
+}

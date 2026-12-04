@@ -1,0 +1,45 @@
+# Secrets / local config
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+# Public test certificate for the ClipPay webhook verifier. Not a secret.
+!tests/fixtures/paypal/*.pem
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+
+# Generated media and runtime state
+clips/
+work/
+# Qloo taste-data cache. Default lives under work/; this also covers a custom
+# CLIPPER_QLOO_CACHE_DIR named qloo_cache. Never commit API responses.
+qloo_cache/
+*.mp4
+*.mov
+*.mkv
+*.webm
+*.m4a
+*.mp3
+*.wav
+*.srt
+*.ass
+*.log
+*.part
+state.json
+
+# Committed, self-generated test fixtures (see scripts/make_sample_video.py)
+!tests/fixtures/*.mp4
+!tests/fixtures/*.srt
+
+# OS
+.DS_Store
+Thumbs.db

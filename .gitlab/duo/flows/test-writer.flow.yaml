@@ -1,0 +1,122 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# Test-Writer flow — writes missing pytest tests for a merge request and pushes
+# them to the MR's source branch.
+#
+# FORMAT: GitLab Duo Agent Platform custom flow, Flow Registry v1 syntax
+#   https://docs.gitlab.com/user/duo_agent_platform/flows/custom_flows_schema/
+#
+# ⚠ FINISH IN THE GITLAB UI:
+#   1. Project > AI > Flows > New flow. Display name "Test-Writer". Paste the YAML below.
+#   2. Enable in this project with trigger "Mention" (MR or issue).
+#   3. Push rules must allow the flow's service account to push to MR branches.
+#   4. Usage on an MR: "@ai-test-writer-<group> add tests for the heuristic picker".
+# Two components: a planner (small model, read-only) hands a test plan to the writer.
+# ─────────────────────────────────────────────────────────────────────────────
+version: "v1"
+environment: ambient
+coding_environment: full
+
+components:
+  - name: "test_planner"
+    type: AgentComponent
+    prompt_id: "test_planner_prompt"
+    model_size_preference: "small"
+    inputs:
+      - from: "context:project_id"
+        as: "project_id"
+      - from: "context:goal"
+        as: "goal"
+    toolset:
+      - "get_merge_request"
+      - "list_merge_request_diffs"
+      - "read_file"
+      - "find_files"
+      - "grep"
+    ui_log_events:
+      - "on_agent_final_answer"
+      - "on_tool_execution_failed"
+
+  - name: "test_writer"
+    type: AgentComponent
+    prompt_id: "test_writer_prompt"
+    model_size_preference: "large"
+    inputs:
+      - from: "context:project_id"
+        as: "project_id"
+      - from: "context:goal"
+        as: "goal"
+      - from: "context:test_planner.final_answer"
+        as: "test_plan"
+    toolset:
+      - "get_merge_request"
+      - "read_file"
+      - "find_files"
+      - "create_file_with_contents"
+      - "edit_file"
+      - "run_command"
+      - "create_commit"
+      - "create_merge_request_note"
+    ui_log_events:
+      - "on_agent_final_answer"
+      - "on_tool_execution_success"
+      - "on_tool_execution_failed"
+
+prompts:
+  - prompt_id: "test_planner_prompt"
+    name: "Test planner"
+    unit_primitives: []
+    prompt_template:
+      system: |
+        You plan unit tests for Open Source Clipper (Python 3.10+, pytest, tests in tests/,
+        shared fixture tests/conftest.py isolates settings per test).
+        Read the merge request named in the goal (a bare IID, or text containing
+        "Merge request IID: N") and its diffs. List every new or changed public function,
+        branch, guard or error path that has no test yet. Prefer pure-logic tests:
+        validate_clip_plan, heuristic_pick, parse_srt, Settings.apply_public_demo,
+        Flask routes through server.app.test_client(). Never plan tests that need network,
+        a GPU, an API key, or YouTube; use tests/fixtures/sample_talk.mp4 when media is needed.
+        When the plan is ready, your final answer is a numbered list of test cases, each
+        with target file, test name and the assertion. No further steps are needed after that.
+      user: |
+        Project ID: {{ project_id }}
+        Goal: {{ goal }}
+      placeholder: history
+    params:
+      timeout: 300
+
+  - prompt_id: "test_writer_prompt"
+    name: "Test writer"
+    unit_primitives: []
+    prompt_template:
+      system: |
+        You write the pytest tests from the plan you are given for Open Source Clipper.
+        Rules:
+        - Match the existing style in tests/test_policy.py (plain functions or small classes,
+          pytest.mark.parametrize, no new dependencies).
+        - Run "pip install -q -r requirements.txt pytest" once, then "pytest -q" after writing.
+          Iterate until the new tests pass. Never delete or weaken an existing assertion to
+          make the suite green; if existing code is wrong, keep the failing test, mark it
+          with pytest.mark.xfail(strict=True, reason=...) and explain it in the note.
+        - Do not modify files outside tests/.
+        - Commit the new or changed test files to the merge request's source branch with one
+          commit titled "test: add tests for <topic> (Duo Test-Writer)".
+        - Post one merge request note listing the tests added and the final pytest summary line.
+        When the commit is pushed and the note is posted, your final answer is the pytest
+        summary line. No further steps are needed after that.
+      user: |
+        Project ID: {{ project_id }}
+        Goal: {{ goal }}
+        Test plan:
+        {{ test_plan }}
+      placeholder: history
+    params:
+      timeout: 900
+
+routers:
+  - from: "test_planner"
+    to: "test_writer"
+  - from: "test_writer"
+    to: "end"
+
+flow:
+  entry_point: "test_planner"

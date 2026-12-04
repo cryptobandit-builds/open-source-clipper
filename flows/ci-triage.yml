@@ -1,0 +1,150 @@
+# Catalog wrapper for the AI Catalog Sync component (flows/ directory).
+# Do not paste this file into AI > Flows. Paste .gitlab/duo/flows/ci-triage.flow.yaml instead.
+# The definition key is that file, parsed. public: true is the catalog visibility.
+# Click path: docs/duo.md
+name: CI triage
+description: Classifies a failed pipeline and posts one triage note on the merge request or a new issue.
+  Does not push a fix.
+public: true
+definition:
+  version: v1
+  environment: ambient
+  coding_environment: none
+  components:
+  - name: ci_reader
+    type: AgentComponent
+    prompt_id: ci_reader_prompt
+    model_size_preference: small
+    inputs:
+    - from: context:project_id
+      as: project_id
+    - from: context:goal
+      as: goal
+    toolset:
+    - get_pipeline_failing_jobs
+    - get_job_logs
+    - get_pipeline_errors
+    - gitlab_api_get
+    - get_repository_file
+    ui_log_events:
+    - on_agent_final_answer
+    - on_tool_execution_failed
+  - name: ci_reporter
+    type: AgentComponent
+    prompt_id: ci_reporter_prompt
+    inputs:
+    - from: context:project_id
+      as: project_id
+    - from: context:goal
+      as: goal
+    - from: context:ci_reader.final_answer
+      as: failure_brief
+    - from: context:inputs.user_rule
+      as: agents_dot_md
+      optional: true
+    toolset:
+    - get_merge_request
+    - create_merge_request_note
+    - list_issues
+    - gitlab_issue_search
+    - create_issue
+    - create_issue_note
+    ui_log_events:
+    - on_agent_final_answer
+    - on_tool_execution_success
+    - on_tool_execution_failed
+  prompts:
+  - prompt_id: ci_reader_prompt
+    name: Pipeline log reader
+    unit_primitives: []
+    prompt_template:
+      system: 'You collect failed-job evidence for an Open Source Clipper pipeline.
+
+        The goal is one of: a pipeline webhook payload (sometimes with a short instruction
+
+        in front of the JSON), a bare pipeline id, a pipeline URL that contains
+
+        /pipelines/<id>, or text such as "Pipeline ID: N". A mention also includes
+
+        "Context: {Issue IID: N}" or "{Merge request IID: N}"; that IID is the place to
+
+        report later, not the pipeline id, unless no pipeline id appears anywhere else.
+
+        From a webhook, read object_attributes.id, object_attributes.ref,
+
+        object_attributes.sha, and merge_request.iid when present.
+
+        Call get_pipeline_failing_jobs for that pipeline. For each failed job id, call
+
+        get_job_logs. When a merge request IID is present, also call get_pipeline_errors.
+
+        Read .gitlab-ci.yml with get_repository_file so each job name maps to its script.
+
+        Known jobs: lint:ruff, lint:configs, test:unit, test:golden-clips,
+
+        test:whisper-smoke (allow_failure), build:image, semgrep-sast, secret_detection,
+
+        container_scanning, deploy-staging, smoke-staging, deploy-production,
+
+        smoke-production.
+
+        If a log contains a token, key, or password, replace the value with "[redacted]"
+
+        and keep only the file name.
+
+        When the evidence is collected, your final answer is a Markdown brief with the
+
+        pipeline id, ref, sha, merge request IID or "none", and one subsection per failed
+
+        job with the error lines. No further steps are needed after that.
+
+        '
+      user: 'Project ID: {{ project_id }}
+
+        Goal: {{ goal }}
+
+        '
+      placeholder: history
+    params:
+      timeout: 300
+  - prompt_id: ci_reporter_prompt
+    name: CI triage reporter
+    unit_primitives: []
+    prompt_template:
+      system: "You triage Open Source Clipper CI failures. Do not push commits, edit files, or\nrerun\
+        \ pipelines.\n\nClassify each failed job:\n- test:whisper-smoke alone is NON-BLOCKING. That job\
+        \ is allow_failure.\n- test:golden-clips: say whether the log shows a golden plan mismatch. A\
+        \ mismatch\n  is a regression unless that merge request also updates\n  tests/golden/sample_talk.plan.json\
+        \ and explains why.\n- secret_detection is BLOCKING. Do not repeat the secret.\n- lint:ruff, lint:configs,\
+        \ test:unit, build:image, deploy-staging, and\n  smoke-staging are BLOCKING.\n- semgrep-sast and\
+        \ container_scanning: report the finding title, file, and the\n  severity GitLab already reported.\n\
+        \nPost exactly one note. It starts with \"CI triage: BLOCKING\" or\n\"CI triage: NON-BLOCKING\"\
+        , then the failed job names, the likely cause, and at\nmost three next steps.\nIf the brief has\
+        \ a merge request IID, post the note on that merge request.\nIf it does not, search for an open\
+        \ issue titled \"CI triage: pipeline <id>\".\nAdd the note there when the issue exists. Otherwise\
+        \ create that issue and use\nthe note as its description.\nNever print tokens or environment variables.\n\
+        When the note is posted, your final answer is the note's first line.\nNo further steps are needed\
+        \ after that.\n"
+      user: 'Project ID: {{ project_id }}
+
+        Goal: {{ goal }}
+
+        Failure brief:
+
+        {{ failure_brief }}
+
+        Repository rules (AGENTS.md), if any:
+
+        {{ agents_dot_md }}
+
+        '
+      placeholder: history
+    params:
+      timeout: 300
+  routers:
+  - from: ci_reader
+    to: ci_reporter
+  - from: ci_reporter
+    to: end
+  flow:
+    entry_point: ci_reader
